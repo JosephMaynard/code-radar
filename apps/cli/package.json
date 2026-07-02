@@ -1,0 +1,19 @@
+{
+  "name": "code-radar",
+  "version": "0.1.0",
+  "type": "module",
+  "bin": {
+    "code-radar": "dist/index.js"
+  },
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@code-radar/report-server": "workspace:*",
+    "@code-radar/scanner": "workspace:*",
+    "commander": "^12.1.0"
+  }
+}

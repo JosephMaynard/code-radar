@@ -1,0 +1,19 @@
+{
+  "name": "code-radar-workspace",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Code Radar proof-of-concept workspace",
+  "packageManager": "pnpm@9.15.0",
+  "scripts": {
+    "build": "pnpm --filter @code-radar/shared build && pnpm --filter @code-radar/scanner build && pnpm --filter @code-radar/report-server build && pnpm --filter @code-radar/report build && pnpm --filter code-radar build",
+    "dev": "pnpm --filter @code-radar/report dev",
+    "typecheck": "pnpm build && pnpm -r typecheck",
+    "test": "pnpm --filter @code-radar/scanner test",
+    "code-radar": "pnpm --filter code-radar start"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}
