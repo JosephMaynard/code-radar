@@ -1,12 +1,12 @@
 {
   "name": "code-radar-workspace",
   "private": true,
-  "version": "0.1.0",
-  "description": "Code Radar proof-of-concept workspace",
+  "version": "0.2.0",
+  "description": "Code Radar workspace — scan a codebase, explore it in 3D",
   "packageManager": "pnpm@9.15.0",
   "scripts": {
-    "build": "pnpm --filter @code-radar/shared build && pnpm --filter @code-radar/scanner build && pnpm --filter @code-radar/report-server build && pnpm --filter @code-radar/report build && pnpm --filter code-radar build",
-    "dev": "pnpm --filter @code-radar/report dev",
+    "build": "pnpm --filter @code-radar/shared build && pnpm --filter @code-radar/scanner build && pnpm --filter @code-radar/report-server build && pnpm --filter @code-radar/viewer build && pnpm --filter code-radar build",
+    "dev": "pnpm --filter @code-radar/viewer dev",
     "typecheck": "pnpm build && pnpm -r typecheck",
     "test": "pnpm --filter @code-radar/scanner test",
     "code-radar": "pnpm --filter code-radar start"

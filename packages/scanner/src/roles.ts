@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { FileRole } from "../../shared/src/index.js";
+import type { FileRole } from "@code-radar/shared";
 
 export function languageForExtension(extension: string): string {
   const ext = extension.toLowerCase();
@@ -21,8 +21,17 @@ export function rolesForPath(filePath: string): FileRole[] {
   if (/\.(stories|story)\.[cm]?[jt]sx?$/.test(base) || base.endsWith(".stories.mdx")) roles.add("story");
   if (/\.(css|scss|sass|less)$/.test(base)) roles.add("style");
   if (/\.(md|mdx)$/.test(base)) roles.add("markdown");
-  if (/(^|\/)(app|pages|routes)\//.test(lower) || /\/route\.[jt]s$/.test(lower) || /\/page\.[jt]sx?$/.test(lower)) roles.add("route");
-  if (/^[A-Z]/.test(path.basename(normalized)) || /\.(component|view)\.[jt]sx?$/.test(base)) roles.add("component");
+  // Route = actual entry files (Next.js conventions) or classic pages/routes
+  // dirs where every file is a route — NOT everything under app/.
+  if (
+    /(^|\/)(page|layout|template|loading|error|not-found|default|route)\.[cm]?[jt]sx?$/.test(lower) ||
+    /(^|\/)(pages|routes)\//.test(lower)
+  ) {
+    roles.add("route");
+  }
+  if ((/^[A-Z]/.test(path.basename(normalized)) && /\.[cm]?[jt]sx?$/.test(base)) || /\.(component|view)\.[jt]sx?$/.test(base)) {
+    roles.add("component");
+  }
   if (/^use[A-Z]/.test(path.basename(normalized)) || /^use[-_.]/.test(base)) roles.add("hook");
   if (/(store|state|reducer|slice)\.[jt]sx?$/.test(base)) roles.add("store");
   if (/(^|\.)(config|rc)\./.test(base) || ["package.json", "tsconfig.json", "vite.config.ts"].includes(base)) roles.add("config");

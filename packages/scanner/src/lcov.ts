@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { CoverageSummary } from "../../shared/src/index.js";
+import type { CoverageSummary } from "@code-radar/shared";
 
 export function parseLcov(text: string, targetRoot: string): Map<string, CoverageSummary> {
   const result = new Map<string, CoverageSummary>();

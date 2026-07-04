@@ -1,79 +1,80 @@
 # Code Radar
 
-Code Radar is a proof-of-concept local JavaScript/TypeScript codebase explorer. It scans a project, builds a file/folder/import graph, collects best-effort Git metadata and coverage hints, then writes a local report into `.code-radar`.
+**See the shape of your codebase.**
 
-The report is served through a tiny local HTTP server instead of being opened from `file://`, because the Three.js graph view and JSON loading are browser-server based.
+Code Radar is a local-first JavaScript/TypeScript codebase explorer. It scans a project, writes a compact `code-radar.json`, and renders it as an interactive 3D map: files are nodes clustered by workspace and folder, imports are animated edges, and external packages live behind a translucent wall at the edge of the system. Click any file for its fan-in/fan-out, Git activity, coverage, signals — and a **Copy AI context** button that produces paste-ready context for a coding agent.
 
-## Install
+Nothing leaves your machine. The scan runs locally, the report is a JSON file, and the viewer renders it client-side.
+
+## Install & build
 
 ```bash
 pnpm install
 pnpm build
 ```
 
-## Run Against This Repo
+## Scan a project
 
 ```bash
+# this repo
 pnpm code-radar --target . --open
-```
 
-The CLI writes:
-
-```text
-.code-radar/data/code-radar.json
-.code-radar/report/
-```
-
-Then it serves the report locally and prints the URL.
-
-## Run Against Another Repo
-
-```bash
+# another repo
 pnpm code-radar --target /path/to/project --open
-```
 
-## Run With Coverage
-
-```bash
+# with coverage (auto-detects coverage/lcov.info too)
 pnpm code-radar --target /path/to/project --coverage coverage/lcov.info --open
 ```
 
-If no coverage path is supplied, Code Radar auto-detects `coverage/lcov.info` when present.
+The CLI writes `.code-radar/data/code-radar.json` and `.code-radar/report/`, then serves the viewer over a tiny local HTTP server and prints the URL.
 
-## JSON Only
+You can also open the viewer with no report and drag any `code-radar.json` into the window — it is parsed in the browser only, nothing is uploaded, nothing persists.
 
-```bash
-pnpm code-radar --target . --json-only
-```
+## CLI flags
 
-## CLI Flags
+- `--target <path>` — project to scan (default: cwd)
+- `--out <path>` — output folder (default: `<target>/.code-radar`)
+- `--open` — open the viewer in your browser
+- `--port <number>` — preferred local server port
+- `--no-git` — skip Git metadata
+- `--coverage <path>` — path to an `lcov.info`
+- `--json-only` — write the JSON, skip the viewer
 
-- `--target <path>`: project to scan, defaults to the current working directory.
-- `--out <path>`: output folder, defaults to `<target>/.code-radar`.
-- `--open`: open the local report URL in the browser.
-- `--port <number>`: preferred local server port.
-- `--no-git`: skip Git metadata.
-- `--coverage <path>`: optional path to `lcov.info`.
-- `--json-only`: write scan JSON but do not build/copy or serve the report.
+## The viewer
 
-## PoC Scope
+- **The map** — files sit on a force-laid plane (clusters = workspaces/folders); depth is import depth: entry points at the front, every file behind its importers, curved edges flowing back towards the Blackwall and the tidy package grid beyond it.
+- **Semantic zoom** — repos over ~400 files open as a **module map**: one node per folder-group (size = files, color = dominant role) joined by cables weighted by import volume. Click a module for its dossier, double-click to drill into its files, Esc to come back. Toggle Map/Files any time.
+- **Lenses** — Structure (roles), Activity (Git recency + churn), Coverage (LCOV), Cycles (circular imports), React (components / hooks / stores, render edges).
+- **Focus** — click a file to dim everything except its import neighbourhood; click through its importers/imports in the detail panel.
+- **The Blackwall** — external packages sit behind a translucent wall; import edges pierce it. Toggle with `X`.
+- **Search** — `⌘K` or `/`, then Enter to fly to the file.
+- **Camera** — drag to orbit, scroll to zoom, `WASD`+`QE` to move (Shift boosts), `F` for pointer-lock flight mode, `R` to reset. If you get lost, a toast offers the way home.
+- **Filters** — hide roles, imports, labels, or the Blackwall.
+- **Copy AI context** — one click produces a summary of the selected file (role, importers, imports, packages, tests, coverage, Git activity, related files, cautions) for ChatGPT/Claude/Cursor/Codex.
 
-This version intentionally avoids external analysis tools and does not upload source code anywhere. It includes:
+## The report format (schema v2)
 
-- PNPM workspace support.
-- File walking with default ignores for build output, package caches, VCS data, and generated report output.
-- Pragmatic JS/TS import parsing for static imports, re-exports, `require`, and dynamic imports.
-- Relative import resolution for common JS/TS extensions and index files.
-- External package name extraction.
-- Nearby test/story hints.
-- Best-effort Git activity metadata that does not fail the scan if Git is missing or the target is not a Git repository.
-- Optional LCOV parsing.
-- A Vite + React + Three.js local report.
+`code-radar.json` is deliberately compact so it stays portable and shareable:
 
-## Known Limitations
+- `files[]` — path, size, roles, workspace, hooks, git, coverage. A file's id is its array index.
+- `packages[]` — external packages (declared and/or imported).
+- `graph.imports / external / renders` — edges as `[fromId, toId]` pairs.
+- `graph.cycles` — circular import groups as id arrays.
 
-- Import parsing is regex-based and not a full TypeScript parser.
-- Path aliases, tsconfig paths, package exports, and monorepo package resolution are not semantically resolved yet.
-- Git metadata is batched and best-effort, but still approximate for renamed files and binary churn.
-- The graph layout is deterministic and simple rather than a full force simulation.
-- The report must be served over HTTP by the included local server; direct `file://` use is unsupported.
+Everything derivable (fan-in/out, importers, signals, layout) is recomputed by the viewer on load, in a web worker.
+
+## What the scanner understands
+
+- pnpm/yarn/npm workspaces — cross-package imports resolve to real files.
+- `tsconfig.json` path aliases (`@/*` etc.), including `extends` chains and JSONC.
+- Static imports, re-exports, `require()`, dynamic `import()`.
+- React: JSX render edges (which component renders which) and hook usage — regex-pragmatic, not a type checker.
+- Git activity (best-effort, whole-repo batched; renames normalised; never fails the scan).
+- LCOV coverage import. Tests are never run.
+
+## Known limitations
+
+- Import parsing is regex-based, not a full TypeScript parser.
+- `exports` maps in package.json are not consulted; workspace entries resolve source-first (`src/index.*`).
+- Git churn for binary files and complex rename chains is approximate.
+- The viewer needs WebGL2 and is served over HTTP (no `file://`).

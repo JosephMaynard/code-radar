@@ -1,3 +1,5 @@
+export const SCHEMA_VERSION = 2;
+
 export type FileRole =
   | "source"
   | "test"
@@ -11,29 +13,14 @@ export type FileRole =
   | "markdown"
   | "generated";
 
-export type SignalKind =
-  | "large-file"
-  | "high-fan-in"
-  | "high-fan-out"
-  | "orphan-candidate"
-  | "unresolved-imports"
-  | "recently-changed"
-  | "high-churn"
-  | "no-nearby-test"
-  | "low-coverage"
-  | "component"
-  | "route"
-  | "config";
-
 export interface GitFileMetadata {
   firstSeenAt?: string;
   lastTouchedAt?: string;
-  commitCount?: number;
-  recentCommitCount?: number;
-  authorCount?: number;
+  commits?: number;
+  recentCommits?: number;
+  authors?: number;
   churn?: number;
   recentChurn?: number;
-  available: boolean;
 }
 
 export interface CoverageSummary {
@@ -43,100 +30,81 @@ export interface CoverageSummary {
   statements?: number;
 }
 
+/**
+ * A scanned file. Its id is its index in `RadarReport.files`.
+ *
+ * Anything derivable from the graph (fan-in/out, importers, signals,
+ * nearby tests) is intentionally absent: viewers recompute it so the
+ * JSON stays small enough to store, share, and drag into a browser.
+ */
 export interface RadarFile {
   path: string;
-  extension: string;
-  language: string;
-  roles: FileRole[];
   bytes: number;
   lines: number;
-  folder: string;
-  imports: string[];
-  importedBy: string[];
-  externalPackages: string[];
-  unresolvedImports: string[];
-  fanIn: number;
-  fanOut: number;
-  nearbyTests: string[];
-  nearbyStories: string[];
+  roles: FileRole[];
+  /** Index into `project.workspaces`, absent for the root workspace. */
+  workspace?: number;
+  /** Distinct hook names this file calls (useX(...)), when JS/TS. */
+  hooks?: string[];
+  /** Import specifiers that could not be resolved internally or externally. */
+  unresolved?: string[];
   git?: GitFileMetadata;
   coverage?: CoverageSummary;
-  signals: SignalKind[];
 }
 
-export interface RadarFolder {
-  path: string;
-  fileCount: number;
-  totalBytes: number;
-  totalLines: number;
-}
+export type PackageDeclarationKind = "dependency" | "devDependency" | "peerDependency";
 
-export interface RadarGraphNode {
-  id: string;
-  type: "file" | "folder" | "package";
-  label: string;
-}
-
-export interface RadarGraphEdge {
-  source: string;
-  target: string;
-  type: "imports" | "contains" | "external";
-}
-
+/** An external package. Its id is its index in `RadarReport.packages`. */
 export interface RadarPackage {
   name: string;
+  /** Declared version range, when found in a scanned package.json. */
   version?: string;
-  kind: "dependency" | "devDependency" | "peerDependency" | "workspace";
+  /** How the package is declared across scanned manifests, if at all. */
+  declaredAs?: PackageDeclarationKind[];
 }
 
 export interface WorkspaceInfo {
-  packageManagerFiles: string[];
-  workspacePatterns: string[];
-  workspacePackages: string[];
+  name: string;
+  /** Directory relative to the project root; "" for the root package. */
+  dir: string;
 }
 
-export interface ProjectSummary {
-  totalFiles: number;
-  sourceFiles: number;
-  testFiles: number;
-  storyFiles: number;
-  packageCount: number;
-  workspaceCount: number;
-  largestFiles: string[];
-  mostImportedFiles: string[];
-  highestFanOutFiles: string[];
-  orphanCandidates: string[];
-  lowCoverageFiles: string[];
-  recentlyChangedFiles: string[];
+/** [from, to] pairs of ids. Direction is "from depends on to". */
+export type RadarEdge = [number, number];
+
+export interface RadarGraph {
+  /** Internal file -> file import edges (file ids). */
+  imports: RadarEdge[];
+  /** File -> external package edges ([file id, package id]). */
+  external: RadarEdge[];
+  /** React render edges: component file -> component file it renders (JSX). */
+  renders: RadarEdge[];
+  /** Circular import groups (strongly connected components), as file ids. */
+  cycles: number[][];
+}
+
+export interface ToolRun {
+  name: string;
+  status: "ok" | "skipped" | "warning";
+  message?: string;
 }
 
 export interface RadarReport {
-  metadata: {
-    generatedAt: string;
-    version: string;
-    targetPath: string;
-  };
+  schemaVersion: number;
+  generatedAt: string;
+  generatedBy: string;
   project: {
     name: string;
     root: string;
-    workspace: WorkspaceInfo;
-    summary: ProjectSummary;
+    workspaces: WorkspaceInfo[];
   };
   files: RadarFile[];
-  folders: RadarFolder[];
-  graph: {
-    nodes: RadarGraphNode[];
-    edges: RadarGraphEdge[];
-  };
   packages: RadarPackage[];
+  graph: RadarGraph;
   coverage?: {
-    source?: string;
+    source: string;
     filesWithCoverage: number;
   };
-  toolRuns: Array<{
-    name: string;
-    status: "ok" | "skipped" | "warning";
-    message?: string;
-  }>;
+  toolRuns: ToolRun[];
   warnings: string[];
 }

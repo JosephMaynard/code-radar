@@ -58,11 +58,11 @@ function parsePort(value: string): number {
 }
 
 async function copyReportApp(destination: string) {
-  const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../report/dist");
+  const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../viewer/dist");
   try {
     await fs.access(path.join(source, "index.html"));
   } catch {
-    throw new Error("Report app is not built. Run `pnpm build` before running the CLI.");
+    throw new Error("Viewer app is not built. Run `pnpm build` before running the CLI.");
   }
   await fs.rm(destination, { recursive: true, force: true });
   await fs.cp(source, destination, { recursive: true });

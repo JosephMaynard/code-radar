@@ -1,10 +1,21 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import type { GitFileMetadata } from "../../shared/src/index.js";
+import type { GitFileMetadata } from "@code-radar/shared";
 
 const exec = promisify(execFile);
+const COMMIT_PREFIX = "--CR--";
+const RECENT_WINDOW = "90 days ago";
 
-export async function collectGitMetadata(root: string, files: string[]): Promise<{ metadata: Map<string, GitFileMetadata>; warning?: string }> {
+/**
+ * Collects best-effort per-file Git activity. Logs the whole repo once and
+ * filters to the scanned set (no per-file path args, so huge file lists
+ * cannot overflow the command line). Never throws: missing git, non-repos,
+ * and shallow clones degrade to a warning.
+ */
+export async function collectGitMetadata(
+  root: string,
+  files: string[]
+): Promise<{ metadata: Map<string, GitFileMetadata>; warning?: string }> {
   const metadata = new Map<string, GitFileMetadata>();
   try {
     await exec("git", ["-C", root, "rev-parse", "--is-inside-work-tree"], { timeout: 5000 });
@@ -12,61 +23,77 @@ export async function collectGitMetadata(root: string, files: string[]): Promise
     return { metadata, warning: "Git metadata unavailable: target is not a Git repository or git is not installed." };
   }
 
+  const wanted = new Set(files);
+  const logArgs = ["-C", root, "log", "-M", "--numstat", "--date=iso-strict", `--format=${COMMIT_PREFIX}%H%x09%ad%x09%an`];
   try {
     const [{ stdout: allLog }, { stdout: recentLog }] = await Promise.all([
-      exec("git", ["-C", root, "log", "--numstat", "--date=iso-strict", "--format=--CR--%H%x09%ad%x09%an", "--", ...files], { maxBuffer: 40 * 1024 * 1024 }),
-      exec("git", ["-C", root, "log", "--since=90 days ago", "--numstat", "--date=iso-strict", "--format=--CR--%H%x09%ad%x09%an", "--", ...files], { maxBuffer: 20 * 1024 * 1024 })
+      exec("git", logArgs, { maxBuffer: 256 * 1024 * 1024 }),
+      exec("git", [...logArgs.slice(0, 3), `--since=${RECENT_WINDOW}`, ...logArgs.slice(3)], { maxBuffer: 64 * 1024 * 1024 })
     ]);
-    applyLog(allLog, metadata, false);
-    applyLog(recentLog, metadata, true);
+    const all = accumulate(allLog, wanted);
+    const recent = accumulate(recentLog, wanted);
+    for (const [file, entry] of all) {
+      const recentEntry = recent.get(file);
+      const item: GitFileMetadata = {
+        firstSeenAt: entry.first,
+        lastTouchedAt: entry.last,
+        commits: entry.commits.size,
+        authors: entry.authors.size,
+        churn: entry.churn
+      };
+      if (recentEntry) {
+        item.recentCommits = recentEntry.commits.size;
+        item.recentChurn = recentEntry.churn;
+      }
+      metadata.set(file, item);
+    }
+    return { metadata };
   } catch (error) {
     return { metadata, warning: `Git metadata partially unavailable: ${error instanceof Error ? error.message : String(error)}` };
   }
-
-  for (const file of files) {
-    metadata.set(file, { available: true, commitCount: 0, recentCommitCount: 0, authorCount: 0, churn: 0, recentChurn: 0, ...metadata.get(file) });
-  }
-  return { metadata };
 }
 
-function applyLog(log: string, metadata: Map<string, GitFileMetadata>, recent: boolean) {
+interface Accumulator {
+  first?: string;
+  last?: string;
+  churn: number;
+  commits: Set<string>;
+  authors: Set<string>;
+}
+
+function accumulate(log: string, wanted: Set<string>): Map<string, Accumulator> {
+  const entries = new Map<string, Accumulator>();
+  let hash = "";
   let date = "";
   let author = "";
-  const authors = new Map<string, Set<string>>();
-  const commits = new Map<string, Set<string>>();
-  const recentCommits = new Map<string, Set<string>>();
   for (const line of log.split("\n")) {
-    if (line.startsWith("--CR--")) {
-      const [hash, commitDate, commitAuthor] = line.slice(6).split("\t");
-      date = commitDate;
-      author = commitAuthor;
-      for (const set of [authors, commits, recentCommits]) {
-        void set;
-      }
-      (applyLog as unknown as { hash?: string }).hash = hash;
+    if (line.startsWith(COMMIT_PREFIX)) {
+      [hash, date, author] = line.slice(COMMIT_PREFIX.length).split("\t");
       continue;
     }
     const parts = line.split("\t");
-    if (parts.length !== 3 || !date) continue;
-    const [adds, dels, file] = parts;
-    const hash = (applyLog as unknown as { hash?: string }).hash ?? `${date}:${author}`;
-    const churn = toNumber(adds) + toNumber(dels);
-    const current = metadata.get(file) ?? { available: true };
-    current.firstSeenAt = current.firstSeenAt && current.firstSeenAt < date ? current.firstSeenAt : date;
-    current.lastTouchedAt = current.lastTouchedAt && current.lastTouchedAt > date ? current.lastTouchedAt : date;
-    current.churn = (current.churn ?? 0) + (recent ? 0 : churn);
-    current.recentChurn = (current.recentChurn ?? 0) + (recent ? churn : 0);
-    if (!authors.has(file)) authors.set(file, new Set());
-    if (!commits.has(file)) commits.set(file, new Set());
-    if (!recentCommits.has(file)) recentCommits.set(file, new Set());
-    authors.get(file)?.add(author);
-    if (recent) recentCommits.get(file)?.add(hash);
-    else commits.get(file)?.add(hash);
-    current.authorCount = Math.max(current.authorCount ?? 0, authors.get(file)?.size ?? 0);
-    current.commitCount = (current.commitCount ?? 0) + (recent ? 0 : 1);
-    current.recentCommitCount = (current.recentCommitCount ?? 0) + (recent ? 1 : 0);
-    metadata.set(file, current);
+    if (parts.length !== 3 || !hash) continue;
+    const [adds, dels, rawPath] = parts;
+    const file = normalizeNumstatPath(rawPath);
+    if (!wanted.has(file)) continue;
+    const entry = entries.get(file) ?? { churn: 0, commits: new Set(), authors: new Set() };
+    // git log emits newest first, so the last block seen is the oldest.
+    entry.first = date;
+    entry.last = entry.last ?? date;
+    entry.churn += toNumber(adds) + toNumber(dels);
+    entry.commits.add(hash);
+    if (author) entry.authors.add(author);
+    entries.set(file, entry);
   }
+  return entries;
+}
+
+/** Normalizes rename notation: `dir/{old => new}/f.ts` and `old.ts => new.ts` become the new path. */
+export function normalizeNumstatPath(rawPath: string): string {
+  if (!rawPath.includes("=>")) return rawPath;
+  const braced = rawPath.replace(/\{([^{}]*) => ([^{}]*)\}/g, "$2");
+  const collapsed = braced.includes("=>") ? braced.split("=>").pop()!.trim() : braced;
+  return collapsed.replace(/\/{2,}/g, "/");
 }
 
 function toNumber(value: string): number {
