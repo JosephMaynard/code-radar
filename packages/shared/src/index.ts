@@ -1,4 +1,4 @@
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export type FileRole =
   | "source"
@@ -77,6 +77,8 @@ export interface RadarGraph {
   imports: RadarEdge[];
   /** File -> external package edges ([file id, package id]). */
   external: RadarEdge[];
+  /** External package -> external package dependency edges ([pkg id, pkg id]). */
+  packageDeps: RadarEdge[];
   /** React render edges: component file -> component file it renders (JSX). */
   renders: RadarEdge[];
   /** Circular import groups (strongly connected components), as file ids. */

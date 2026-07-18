@@ -14,6 +14,7 @@ import { findCycles } from "./cycles.js";
 import { collectGitMetadata } from "./git.js";
 import { externalPackageName, isNodeBuiltin, parseImportBindings, parseImports, stripComments } from "./imports.js";
 import { parseLcov } from "./lcov.js";
+import { buildPackageTree } from "./packageTree.js";
 import { extractHooks, extractRenderedComponents } from "./react.js";
 import { rolesForPath } from "./roles.js";
 import { aliasCandidates, loadTsconfigAliases, type TsconfigAliases } from "./tsconfig.js";
@@ -130,6 +131,7 @@ export async function scanProject(options: ScanOptions): Promise<RadarReport> {
       return [Number(fileId), packageIndex.get(name)!] as RadarEdge;
     })
     .sort(compareEdges);
+  const packageDeps = buildPackageTree(target, packages);
 
   return {
     schemaVersion: SCHEMA_VERSION,
@@ -145,6 +147,7 @@ export async function scanProject(options: ScanOptions): Promise<RadarReport> {
     graph: {
       imports,
       external,
+      packageDeps,
       renders,
       cycles: findCycles(files.length, imports)
     },
@@ -161,6 +164,7 @@ export async function scanProject(options: ScanOptions): Promise<RadarReport> {
 }
 
 export { externalPackageName, parseImports, parseImportBindings, parseLcov, rolesForPath, stripComments };
+export { buildPackageTree } from "./packageTree.js";
 export { extractHooks, extractRenderedComponents, REACT_BUILTIN_HOOKS } from "./react.js";
 export { findCycles } from "./cycles.js";
 export { stripJsonc } from "./tsconfig.js";

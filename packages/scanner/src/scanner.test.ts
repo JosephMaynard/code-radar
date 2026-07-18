@@ -1,9 +1,10 @@
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { RadarReport } from "@code-radar/shared";
+import type { RadarPackage, RadarReport } from "@code-radar/shared";
 import {
+  buildPackageTree,
   externalPackageName,
   extractHooks,
   extractRenderedComponents,
@@ -230,8 +231,8 @@ describe("scanProject", () => {
     return index;
   }
 
-  it("emits schema v2 with sorted files", () => {
-    expect(report.schemaVersion).toBe(2);
+  it("emits schema v3 with sorted files", () => {
+    expect(report.schemaVersion).toBe(3);
     expect([...report.files.map((file) => file.path)].sort()).toEqual(report.files.map((file) => file.path));
   });
 
@@ -293,10 +294,90 @@ describe("scanProject", () => {
       expect(file.unresolved ?? []).toEqual([]);
     }
   });
+
+  it("emits an empty packageDeps for a repo without node_modules", () => {
+    expect(report.graph.packageDeps).toEqual([]);
+  });
+});
+
+describe("buildPackageTree", () => {
+  let root: string;
+
+  beforeAll(async () => {
+    root = await mkdtemp(path.join(tmpdir(), "code-radar-tree-"));
+    // Plain nested chain a -> b -> c.
+    await writePackage(root, "node_modules/a", { name: "a", version: "1.0.0", dependencies: { b: "^1.0.0" } });
+    await writePackage(root, "node_modules/b", { name: "b", version: "2.0.0", dependencies: { c: "^1.0.0" } });
+    await writePackage(root, "node_modules/c", { name: "c", version: "3.0.0" });
+    // Scoped package depended on by a.
+    await writePackage(root, "node_modules/a", { name: "a", version: "1.0.0", dependencies: { b: "^1.0.0", "@scope/util": "^1.0.0" } });
+    await writePackage(root, "node_modules/@scope/util", { name: "@scope/util", version: "4.0.0" });
+    // Dependency cycle p <-> q.
+    await writePackage(root, "node_modules/p", { name: "p", version: "1.0.0", dependencies: { q: "^1.0.0" } });
+    await writePackage(root, "node_modules/q", { name: "q", version: "1.0.0", dependencies: { p: "^1.0.0" } });
+    // pnpm-style: x is a symlink into .pnpm and its dep y lives only there.
+    await writePackage(root, "node_modules/.pnpm/x@1.0.0/node_modules/x", {
+      name: "x",
+      version: "1.0.0",
+      dependencies: { y: "^1.0.0" }
+    });
+    await writePackage(root, "node_modules/.pnpm/x@1.0.0/node_modules/y", { name: "y", version: "5.0.0" });
+    await symlink(
+      path.join(root, "node_modules/.pnpm/x@1.0.0/node_modules/x"),
+      path.join(root, "node_modules/x"),
+      "dir"
+    );
+  }, 30000);
+
+  afterAll(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  function run(rootNames: string[]) {
+    const packages: RadarPackage[] = rootNames.map((name) => ({ name }));
+    const edges = buildPackageTree(root, packages);
+    const nameOf = (id: number) => packages[id].name;
+    const named = edges.map(([from, to]) => [nameOf(from), nameOf(to)] as [string, string]);
+    return { packages, named };
+  }
+
+  it("walks a nested chain and appends sub-deps with resolved versions", () => {
+    const { packages, named } = run(["a"]);
+    expect(named).toContainEqual(["a", "b"]);
+    expect(named).toContainEqual(["b", "c"]);
+    expect(packages.find((pkg) => pkg.name === "c")?.version).toBe("3.0.0");
+    // Appended sub-deps carry the concrete resolved version, not a range.
+    expect(packages.find((pkg) => pkg.name === "b")?.version).toBe("2.0.0");
+  });
+
+  it("resolves scoped package deps", () => {
+    const { packages, named } = run(["a"]);
+    expect(named).toContainEqual(["a", "@scope/util"]);
+    expect(packages.find((pkg) => pkg.name === "@scope/util")?.version).toBe("4.0.0");
+  });
+
+  it("follows pnpm symlinks via realpath to find nested deps", () => {
+    const { named } = run(["x"]);
+    expect(named).toContainEqual(["x", "y"]);
+  });
+
+  it("terminates on a dependency cycle and records both edges", () => {
+    const { named } = run(["p"]);
+    expect(named).toContainEqual(["p", "q"]);
+    expect(named).toContainEqual(["q", "p"]);
+  });
+
+  it("returns an empty tree when nothing resolves", () => {
+    expect(buildPackageTree(root, [{ name: "does-not-exist" }])).toEqual([]);
+  });
 });
 
 async function write(root: string, relative: string, content: string | object) {
   const filePath = path.join(root, relative);
   await mkdir(path.dirname(filePath), { recursive: true });
   await writeFile(filePath, typeof content === "string" ? content : JSON.stringify(content, null, 2));
+}
+
+async function writePackage(root: string, dir: string, manifest: object) {
+  await write(root, path.join(dir, "package.json"), manifest);
 }
