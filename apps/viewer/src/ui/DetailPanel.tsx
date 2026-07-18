@@ -266,8 +266,31 @@ function PackageDetail({ id }: { id: number }) {
   const derived = useRadar((s) => s.derived)!;
   const select = useRadar((s) => s.select);
   const selectPackage = useRadar((s) => s.selectPackage);
+  const flyToPackage = useRadar((s) => s.flyToPackage);
   const pkg = report.packages[id];
   const users = derived.usersOfPackage[id];
+  const deps = derived.packageDepsOut[id];
+  const dependents = derived.packageDepsIn[id];
+
+  const transitive = useMemo(() => {
+    const seen = new Set<number>([id]);
+    const queue = [id];
+    while (queue.length > 0) {
+      for (const dep of derived.packageDepsOut[queue.pop()!]) {
+        if (!seen.has(dep)) {
+          seen.add(dep);
+          queue.push(dep);
+        }
+      }
+    }
+    return seen.size - 1;
+  }, [derived, id]);
+
+  const kind = pkg.declaredAs
+    ? pkg.declaredAs.join(", ")
+    : dependents.length > 0
+      ? "sub-dependency"
+      : "not declared in a scanned package.json";
 
   return (
     <aside className="detailPanel panel">
@@ -275,22 +298,58 @@ function PackageDetail({ id }: { id: number }) {
         <div className="detailTitle">
           <h2>{pkg.name}</h2>
           <p className="pathRow">
-            {pkg.version ?? "version unknown"}
-            {pkg.declaredAs ? ` · ${pkg.declaredAs.join(", ")}` : " · not declared in a scanned package.json"}
+            {pkg.version ?? "version unknown"} · {kind}
+            {transitive > 0 ? ` · ${transitive} transitive dep${transitive === 1 ? "" : "s"}` : ""}
           </p>
         </div>
         <div className="detailActions">
+          <button title="Fly to package" onClick={() => flyToPackage(id)}>
+            <Crosshair size={15} />
+          </button>
           <button title="Close" onClick={() => selectPackage(null)}>
             <X size={15} />
           </button>
         </div>
       </header>
-      {users.length === 0 ? (
-        <p className="muted">Declared but never imported by a scanned file.</p>
-      ) : (
+      <PackageList title={`Depends on (${deps.length})`} ids={deps} onPick={selectPackage} report={report} />
+      <PackageList title={`Required by (${dependents.length})`} ids={dependents} onPick={selectPackage} report={report} />
+      {users.length > 0 ? (
         <FileList title={`Used by (${users.length})`} ids={users} onPick={select} report={report} />
+      ) : dependents.length > 0 ? (
+        <p className="muted">Pulled in by other packages — not imported directly by project files.</p>
+      ) : (
+        <p className="muted">Declared but never imported by a scanned file.</p>
       )}
     </aside>
+  );
+}
+
+function PackageList({
+  title,
+  ids,
+  onPick,
+  report
+}: {
+  title: string;
+  ids: number[];
+  onPick: (id: number) => void;
+  report: NonNullable<ReturnType<typeof useRadar.getState>["report"]>;
+}) {
+  if (ids.length === 0) return null;
+  return (
+    <section className="listBlock">
+      <h3>{title}</h3>
+      <ul>
+        {ids.slice(0, 40).map((id) => (
+          <li key={id}>
+            <button className="linkish" onClick={() => onPick(id)}>
+              {report.packages[id].name} <span className="muted">{report.packages[id].version ?? ""}</span>
+            </button>
+          </li>
+        ))}
+        {ids.length > 40 && <li className="muted">+{ids.length - 40} more</li>}
+      </ul>
+    </section>
   );
 }
 

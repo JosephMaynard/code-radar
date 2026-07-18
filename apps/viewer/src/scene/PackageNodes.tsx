@@ -25,7 +25,14 @@ export function PackageNodes() {
     const dummy = new THREE.Object3D();
     for (let id = 0; id < count; id += 1) {
       dummy.position.set(packagePositions[id * 3], packagePositions[id * 3 + 1], packagePositions[id * 3 + 2]);
-      dummy.scale.setScalar(0.9 + Math.log2(derived.usersOfPackage[id].length + 1) * 0.35);
+      const users = derived.usersOfPackage[id].length;
+      // Direct dependencies scale with how much of the project leans on
+      // them; sub-dependencies stay small, scaled by their dependents.
+      const scale =
+        derived.packageParent[id] === -1
+          ? 0.9 + Math.log2(users + 1) * 0.35
+          : 0.55 + Math.log2(derived.packageDepsIn[id].length + 1) * 0.16;
+      dummy.scale.setScalar(scale);
       dummy.updateMatrix();
       instanced.setMatrixAt(id, dummy.matrix);
     }
@@ -39,8 +46,9 @@ export function PackageNodes() {
     const color = new THREE.Color();
     for (let id = 0; id < count; id += 1) {
       let hex = PACKAGE_COLOR;
-      // Declared-but-unused packages recede.
-      if (derived.usersOfPackage[id].length === 0) hex = mixHex(hex, SURFACE, 0.55);
+      // Sub-dependencies recede a little, declared-but-unused more so.
+      if (derived.packageParent[id] !== -1) hex = mixHex(hex, SURFACE, 0.38);
+      else if (derived.usersOfPackage[id].length === 0) hex = mixHex(hex, SURFACE, 0.55);
       if (focus && !focus.packages.has(id)) hex = mixHex(hex, SURFACE, DIM_MIX);
       if (selectedPackage === id) hex = mixHex(hex, "#ffffff", 0.4);
       else if (hoveredPackage === id) hex = mixHex(hex, "#ffffff", 0.25);

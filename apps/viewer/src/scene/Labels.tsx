@@ -20,6 +20,7 @@ export function Labels() {
   const selectedPackage = useRadar((s) => s.selectedPackage);
   const focus = useRadar((s) => s.focus);
   const showExternals = useRadar((s) => s.showExternals);
+  const layoutMode = useRadar((s) => s.layoutMode);
 
   const expandedCluster = useRadar((s) => s.expandedCluster);
   const clusterCentroids = useMemo(() => {
@@ -54,6 +55,30 @@ export function Labels() {
     [derived]
   );
 
+  // The React tree is unreadable without names: label every component in
+  // the render tree plus the store/hook gutters (importance-capped).
+  const reactLabelIds = useMemo(() => {
+    if (layoutMode !== "react") return [];
+    return report.files
+      .map((_, id) => ({
+        id,
+        weight:
+          derived.rendersIn[id].length + derived.rendersOut[id].length ||
+          (derived.primaryRole[id] === "store" || derived.primaryRole[id] === "hook" ? 0.5 : 0)
+      }))
+      .filter((entry) => entry.weight > 0)
+      .sort((a, b) => b.weight - a.weight)
+      .slice(0, 60)
+      .map((entry) => entry.id);
+  }, [layoutMode, report, derived]);
+
+  // With a package selected, its dependency subtree gets names so the
+  // tree can actually be read.
+  const packageNeighborIds = useMemo(() => {
+    if (selectedPackage === null || !focus) return [];
+    return [...focus.packages].filter((id) => id !== selectedPackage).slice(0, MAX_NEIGHBOR_LABELS);
+  }, [selectedPackage, focus]);
+
   if (!positions) return null;
   const fileAt = (id: number): [number, number, number] => [
     positions[id * 3],
@@ -64,6 +89,25 @@ export function Labels() {
   return (
     <group>
       {showLabels &&
+        layoutMode === "react" &&
+        reactLabelIds.map(
+          (id) =>
+            id !== hovered &&
+            id !== selected && (
+              <Html
+                key={`react-${id}`}
+                // Staggered heights so a row of siblings doesn't collide.
+                position={[positions[id * 3], positions[id * 3 + 1] + derived.radius[id] + 1.6 + (id % 2) * 3.4, positions[id * 3 + 2]]}
+                center
+                zIndexRange={[12, 0]}
+                style={{ pointerEvents: "none" }}
+              >
+                <div className="nodeLabel dimLabel">{basename(report.files[id].path)}</div>
+              </Html>
+            )
+        )}
+      {showLabels &&
+        layoutMode !== "react" &&
         expandedCluster === null &&
         clusterCentroids.map(
           (cluster) =>
@@ -96,6 +140,22 @@ export function Labels() {
       {showLabels &&
         showExternals &&
         packagePositions &&
+        selectedPackage !== null &&
+        packageNeighborIds.map((id) => (
+          <Html
+            key={`pkgnb-${id}`}
+            position={[packagePositions[id * 3], packagePositions[id * 3 + 1] + 2.4, packagePositions[id * 3 + 2]]}
+            center
+            zIndexRange={[20, 0]}
+            style={{ pointerEvents: "none" }}
+          >
+            <div className="nodeLabel packageLabel neighborLabel">{report.packages[id].name}</div>
+          </Html>
+        ))}
+      {showLabels &&
+        showExternals &&
+        packagePositions &&
+        selectedPackage === null &&
         topPackages.map(
           (id) =>
             id !== hoveredPackage &&

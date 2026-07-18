@@ -1,7 +1,9 @@
 import type { FileRole, RadarReport } from "@code-radar/shared";
 import { create } from "zustand";
 import { deriveGraph, type DerivedGraph } from "../graph/derive";
-import type { LayoutDone, LayoutProgress, LayoutRequest } from "../graph/layout.worker";
+import { ROLE_CODE, type LayoutDone, type LayoutMode, type LayoutProgress, type LayoutRequest } from "../graph/layout.worker";
+
+export type { LayoutMode };
 
 export type Lens = "structure" | "activity" | "coverage" | "cycles" | "react";
 export type CameraMode = "orbit" | "fly";
@@ -29,6 +31,9 @@ interface RadarStore {
 
   positions: Float32Array | null;
   packagePositions: Float32Array | null;
+  /** Terrain mode: [x, z, w, h] ground rect per cluster. */
+  clusterRects: Float32Array | null;
+  layoutMode: LayoutMode;
   layoutSettled: boolean;
   center: [number, number, number];
   sceneRadius: number;
@@ -64,6 +69,9 @@ interface RadarStore {
   cameraGoal: CameraGoal | null;
 
   loadReport: (report: RadarReport) => void;
+  setLayoutMode: (mode: LayoutMode) => void;
+  /** Re-run the layout worker with the current report and layout mode. */
+  relayout: () => void;
   setLoadError: (message: string) => void;
   select: (id: number | null) => void;
   selectPackage: (id: number | null) => void;
@@ -104,6 +112,8 @@ export const useRadar = create<RadarStore>((set, get) => ({
 
   positions: null,
   packagePositions: null,
+  clusterRects: null,
+  layoutMode: "terrain",
   layoutSettled: false,
   center: [0, 0, 0],
   sceneRadius: 60,
@@ -135,8 +145,9 @@ export const useRadar = create<RadarStore>((set, get) => ({
   cameraGoal: null,
 
   loadReport: (report) => {
-    if (report.schemaVersion !== 2) {
-      set({ loadError: `Unsupported report schema version ${report.schemaVersion} (viewer expects 2). Re-run the scan with this version of code-radar.` });
+    // v2 reports simply lack the package dependency tree; still readable.
+    if (report.schemaVersion !== 2 && report.schemaVersion !== 3) {
+      set({ loadError: `Unsupported report schema version ${report.schemaVersion} (viewer expects 3). Re-run the scan with this version of code-radar.` });
       return;
     }
     const derived = deriveGraph(report);
@@ -145,6 +156,8 @@ export const useRadar = create<RadarStore>((set, get) => ({
       report,
       derived,
       loadError: null,
+      // A repo with a render tree opens as one; the rest open as terrain.
+      layoutMode: report.graph.renders.length >= 2 ? "react" : "terrain",
       positions: null,
       packagePositions: null,
       layoutSettled: false,
@@ -165,6 +178,19 @@ export const useRadar = create<RadarStore>((set, get) => ({
       cameraGoal: null
     });
 
+    get().relayout();
+  },
+
+  setLayoutMode: (mode) => {
+    if (get().layoutMode === mode) return;
+    set({ layoutMode: mode });
+    get().relayout();
+  },
+
+  relayout: () => {
+    const { report, derived } = get();
+    if (!report || !derived) return;
+    set({ layoutSettled: false, clusterRects: null });
     worker?.terminate();
     worker = new Worker(new URL("../graph/layout.worker.ts", import.meta.url), { type: "module" });
     worker.onmessage = (event: MessageEvent<LayoutProgress | LayoutDone>) => {
@@ -176,6 +202,7 @@ export const useRadar = create<RadarStore>((set, get) => ({
         set({
           positions: message.positions,
           packagePositions: message.packagePositions,
+          clusterRects: message.clusterRects,
           layoutSettled: true,
           center: message.center,
           sceneRadius: message.radius,
@@ -188,13 +215,17 @@ export const useRadar = create<RadarStore>((set, get) => ({
     };
     const request: LayoutRequest = {
       type: "layout",
+      mode: get().layoutMode,
       count: report.files.length,
       edges: Int32Array.from(report.graph.imports.flat()),
+      renderEdges: Int32Array.from(report.graph.renders.flat()),
+      roleCode: Uint8Array.from(derived.primaryRole, (role) => ROLE_CODE[role as keyof typeof ROLE_CODE] ?? 0),
       clusterOf: derived.clusterOf,
       clusterCount: derived.clusterNames.length,
       radius: derived.radius,
       externalEdges: Int32Array.from(report.graph.external.flat()),
       packageCount: report.packages.length,
+      packageParent: derived.packageParent,
       cycles: report.graph.cycles
     };
     worker.postMessage(request);
@@ -219,11 +250,24 @@ export const useRadar = create<RadarStore>((set, get) => ({
       set({ selected: null, selectedPackage: null, selectedCluster: null, focus: null });
       return;
     }
+    // Light the whole transitive dependency subtree plus direct dependents.
+    const packages = new Set<number>([id]);
+    const queue = [id];
+    while (queue.length > 0) {
+      const pkg = queue.pop()!;
+      for (const dep of derived.packageDepsOut[pkg]) {
+        if (!packages.has(dep)) {
+          packages.add(dep);
+          queue.push(dep);
+        }
+      }
+    }
+    for (const dependent of derived.packageDepsIn[id]) packages.add(dependent);
     set({
       selected: null,
       selectedPackage: id,
       selectedCluster: null,
-      focus: { files: new Set(derived.usersOfPackage[id]), packages: new Set([id]) }
+      focus: { files: new Set(derived.usersOfPackage[id]), packages }
     });
   },
 
@@ -311,10 +355,16 @@ export const useRadar = create<RadarStore>((set, get) => ({
   setGoal: (position, target) => set({ cameraGoal: { position, target, key: ++goalKey } }),
 
   resetView: () => {
-    const { center, sceneRadius } = get();
-    // Slightly elevated, mostly front-on: the plane reads as a plane.
-    const away = normalize([0.12, 0.34, 1]);
-    const distance = sceneRadius * 2.1 + 24;
+    const { center, sceneRadius, layoutMode } = get();
+    // Terrain reads best from a raised holotable angle; the flat modes
+    // slightly elevated, mostly front-on so the plane reads as a plane.
+    const away =
+      layoutMode === "terrain"
+        ? normalize([0.08, 0.95, 1])
+        : layoutMode === "radar" || layoutMode === "react"
+          ? normalize([0.04, 0.12, 1])
+          : normalize([0.12, 0.34, 1]);
+    const distance = sceneRadius * (layoutMode === "terrain" ? 1.8 : layoutMode === "react" ? 1.5 : 2.1) + 24;
     set({
       cameraGoal: {
         position: [center[0] + away[0] * distance, center[1] + away[1] * distance, center[2] + away[2] * distance],

@@ -25,6 +25,14 @@ export interface DerivedGraph {
   fanOut: number[];
   packagesOf: number[][];
   usersOfPackage: number[][];
+  /** Package -> packages it depends on (external dependency tree). */
+  packageDepsOut: number[][];
+  /** Package -> packages that depend on it. */
+  packageDepsIn: number[][];
+  /** Dependency spanning tree parent per package; -1 = directly imported/declared root. */
+  packageParent: Int32Array;
+  /** Hops from a root package along the spanning tree (0 = direct dependency). */
+  packageDepth: Int32Array;
   rendersOut: number[][];
   rendersIn: number[][];
   cycleOf: Int32Array;
@@ -61,6 +69,14 @@ export function deriveGraph(report: RadarReport): DerivedGraph {
     packagesOf[file].push(pkg);
     usersOfPackage[pkg].push(file);
   }
+  const packageDepsOut: number[][] = Array.from({ length: report.packages.length }, () => []);
+  const packageDepsIn: number[][] = Array.from({ length: report.packages.length }, () => []);
+  for (const [from, to] of report.graph.packageDeps ?? []) {
+    packageDepsOut[from].push(to);
+    packageDepsIn[to].push(from);
+  }
+  const { packageParent, packageDepth } = packageSpanningTree(report, usersOfPackage, packageDepsOut);
+
   const rendersOut: number[][] = Array.from({ length: count }, () => []);
   const rendersIn: number[][] = Array.from({ length: count }, () => []);
   for (const [from, to] of report.graph.renders) {
@@ -140,6 +156,10 @@ export function deriveGraph(report: RadarReport): DerivedGraph {
     fanOut,
     packagesOf,
     usersOfPackage,
+    packageDepsOut,
+    packageDepsIn,
+    packageParent,
+    packageDepth,
     rendersOut,
     rendersIn,
     cycleOf,
@@ -155,6 +175,46 @@ export function deriveGraph(report: RadarReport): DerivedGraph {
     activity,
     radius
   };
+}
+
+/**
+ * Spanning tree over the package dependency graph: packages the project
+ * imports (or declares) are roots; every sub-dependency hangs off the
+ * dependent that reaches it first, with the most-used packages claiming
+ * their subtrees first. Cycles cannot trap the BFS: a visited package is
+ * never re-parented.
+ */
+function packageSpanningTree(
+  report: RadarReport,
+  usersOfPackage: number[][],
+  packageDepsOut: number[][]
+): { packageParent: Int32Array; packageDepth: Int32Array } {
+  const count = report.packages.length;
+  const parent = new Int32Array(count).fill(-2);
+  const depth = new Int32Array(count);
+  const roots: number[] = [];
+  for (let id = 0; id < count; id += 1) {
+    if (usersOfPackage[id].length > 0 || report.packages[id].declaredAs?.length) {
+      parent[id] = -1;
+      roots.push(id);
+    }
+  }
+  roots.sort((a, b) => usersOfPackage[b].length - usersOfPackage[a].length || a - b);
+  const queue = [...roots];
+  for (let head = 0; head < queue.length; head += 1) {
+    const pkg = queue[head];
+    for (const dep of packageDepsOut[pkg]) {
+      if (parent[dep] !== -2) continue;
+      parent[dep] = pkg;
+      depth[dep] = depth[pkg] + 1;
+      queue.push(dep);
+    }
+  }
+  // Anything unreachable from a root becomes its own root.
+  for (let id = 0; id < count; id += 1) {
+    if (parent[id] === -2) parent[id] = -1;
+  }
+  return { packageParent: parent, packageDepth: depth };
 }
 
 function isRuntimeSource(role: FileRole): boolean {

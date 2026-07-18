@@ -5,6 +5,7 @@ import { useRadar } from "../state/store";
 import { Blackwall } from "./Blackwall";
 import { CameraRig } from "./CameraRig";
 import { ClusterNodes } from "./ClusterNodes";
+import { ClusterPlates } from "./ClusterPlates";
 import { Edges } from "./Edges";
 import { FileNodes } from "./FileNodes";
 import { GlowNodes } from "./GlowNodes";
@@ -31,6 +32,7 @@ export function SceneRoot() {
 
       <Stars radius={Math.max(500, sceneRadius * 9)} depth={sceneRadius * 2} count={2400} factor={4} saturation={0} fade speed={0.35} />
       <Blackwall />
+      <ClusterPlates />
       {filesLayer ? (
         <>
           <Edges />
